@@ -17,9 +17,10 @@ env:
   IMAGER: imager:v1.13.2@sha256:7a48969f6bb3579e22ca67ec1b0a61d49704c40ac63d39279989677dafa72bc8
   BASE: installer-base:v1.13.2@sha256:46ff264d0b3c4d95e2ec2bf994191dd2a4262ddd869265a3c1e5de75d11a757e
   OVERLAY: sbc-raspberrypi:v0.2.0-1-gb6cff6a@sha256:05359996458d13ace6ede4d7559b592a955e19c143ed2df3e21123f135a982c2
-  ISCSI: ghcr.io/siderolabs/iscsi-tools:v0.2.0@sha256:0258f5f4e1e3e760775b24066907b25d276db0246100900840ffb9c81d0b825a
+  # iscsi-tools and nut-client: the exact builds from the Image Factory list for Talos 1.13.2. The tags move.
+  ISCSI: ghcr.io/siderolabs/iscsi-tools:v0.2.0@sha256:d186f4ecb90e1984701949f1a36423f0f83793ce65250429c664118a89490900
   UTIL_LINUX: ghcr.io/siderolabs/util-linux-tools:2.41.2@sha256:8433604b21ec56871b00f363008ab455b2ece264246be915a2d6f742ec90ffcb
-  NUT: ghcr.io/siderolabs/nut-client:2.8.5@sha256:824df9e96abc717eb1ca0e5c84aefa53aada212dd9207c42fb1773cbb14819e5
+  NUT: ghcr.io/siderolabs/nut-client:2.8.5@sha256:19eaafdbe94894fe1a0de089a0f1e2ad5274e47e20b75d72f194793a876ecdbc
   TARGET: ghcr.io/${{ github.repository }}/installer:v1.13.2-nut1
 
 permissions:
