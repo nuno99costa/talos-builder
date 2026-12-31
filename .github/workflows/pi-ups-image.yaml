@@ -52,6 +52,7 @@ jobs:
           mkdir old new
           crane export --platform linux/arm64 "$SRC/$CURRENT" - | tar x -C old
           crane export - - < out/installer-arm64.tar | tar x -C new
+          chmod -R u+rwX old new
           for d in old new; do
             uki=$d/usr/install/arm64/vmlinuz.efi
             for s in linux cmdline initrd; do
