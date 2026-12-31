@@ -1,0 +1,97 @@
+# Talos installer image for my two Raspberry Pi 5 control planes: johnlaur's v1.13.2 image, plus nut-client.
+# Nothing is compiled here. It puts johnlaur's published parts together again with one more extension, and
+# stops if anything besides the initramfs (where the extensions are) differs from the image the Pis run now.
+name: Pi image with UPS client
+
+on:
+  pull_request:
+    paths: [.github/workflows/pi-ups-image.yaml]
+  push:
+    branches: [main]
+    paths: [.github/workflows/pi-ups-image.yaml]
+  workflow_dispatch:
+
+env:
+  SRC: ghcr.io/johnlaur/talos-builder
+  CURRENT: installer:v1.13.2-arm64-extensions@sha256:f96683642bd3ba96438c100c46254db6c7c008c65e63c2153cebe6406099fa17
+  IMAGER: imager:v1.13.2@sha256:7a48969f6bb3579e22ca67ec1b0a61d49704c40ac63d39279989677dafa72bc8
+  BASE: installer-base:v1.13.2@sha256:46ff264d0b3c4d95e2ec2bf994191dd2a4262ddd869265a3c1e5de75d11a757e
+  OVERLAY: sbc-raspberrypi:v0.2.0-1-gb6cff6a@sha256:05359996458d13ace6ede4d7559b592a955e19c143ed2df3e21123f135a982c2
+  # iscsi-tools and nut-client: the exact builds from the Image Factory list for Talos 1.13.2. The tags move.
+  ISCSI: ghcr.io/siderolabs/iscsi-tools:v0.2.0@sha256:d186f4ecb90e1984701949f1a36423f0f83793ce65250429c664118a89490900
+  UTIL_LINUX: ghcr.io/siderolabs/util-linux-tools:2.41.2@sha256:8433604b21ec56871b00f363008ab455b2ece264246be915a2d6f742ec90ffcb
+  NUT: ghcr.io/siderolabs/nut-client:2.8.5@sha256:19eaafdbe94894fe1a0de089a0f1e2ad5274e47e20b75d72f194793a876ecdbc
+  TARGET: ghcr.io/${{ github.repository }}/installer:v1.13.2-nut1
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: imjasonh/setup-crane@v0.4
+        with:
+          version: v0.20.5
+
+      - name: Build
+        run: |
+          mkdir out
+          docker run --rm -v "$PWD/out:/out" "$SRC/$IMAGER" installer --arch arm64 \
+            --base-installer-image="$SRC/$BASE" \
+            --overlay-name=rpi_5 --overlay-image="$SRC/$OVERLAY" --overlay-option="configTxtAppend=" \
+            --system-extension-image="$ISCSI" \
+            --system-extension-image="$UTIL_LINUX" \
+            --system-extension-image="$NUT"
+          sudo chown -R "$USER" out
+          ls -l out
+
+      - name: Compare with the image the Pis run now
+        run: |
+          mkdir old new
+          crane export --platform linux/arm64 "$SRC/$CURRENT" - | tar x -C old
+          crane export - - < out/installer-arm64.tar | tar x -C new
+          chmod -R u+rwX old new
+          cat > uki.py <<'PY'
+          import hashlib, struct, sys
+          def sections(path):
+              b = open(path, 'rb').read(); pe = struct.unpack_from('<I', b, 60)[0]
+              assert b[pe:pe+4] == b'PE\0\0'
+              n, opt = struct.unpack_from('<H', b, pe+6)[0], struct.unpack_from('<H', b, pe+20)[0]
+              for i in range(n):
+                  o = pe+24+opt+40*i; name = b[o:o+8].rstrip(b'\0').decode()
+                  vsize, _, rsize, raw = struct.unpack_from('<IIII', b, o+8)
+                  yield name, b[raw:raw+min(vsize, rsize)]
+          old, new = (list(sections(p)) for p in sys.argv[1:3])
+          bad = [n for n, _ in old] != [n for n, _ in new]
+          for (n, a), (_, c) in zip(old, new):
+              same = a == c
+              print(f"{n:10} {len(a):>10} {len(c):>10} {'same' if same else 'DIFFERENT'}")
+              if n == '.cmdline': print('   ', c.decode())
+              if not same and n not in ('.initrd', '.pcrsig', '.pcrpkey'): bad = True; print('   ', a[:400], c[:400]) if len(a) < 5000 else None
+          sys.exit(bad)
+          PY
+          for d in old new; do
+            (cd $d && find . -type f ! -name vmlinuz.efi -print0 | sort -z | xargs -0 sha256sum) > $d.files
+            (cd $d && find . -type l -printf '%p -> %l\n' | sort) >> $d.files
+          done
+          python3 uki.py old/usr/install/arm64/vmlinuz.efi new/usr/install/arm64/vmlinuz.efi
+          diff old.files new.files
+          echo "Same kernel, command line, boot files and installer: only the initramfs differs."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-arm64
+          path: out/installer-arm64.tar
+          retention-days: 7
+
+      - name: Publish
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
+          crane push out/installer-arm64.tar "$TARGET"
+          echo "$TARGET@$(crane digest "$TARGET")" | tee -a "$GITHUB_STEP_SUMMARY"
